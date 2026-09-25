@@ -1,0 +1,44 @@
+name: Deploy to AWS
+
+# Every push to main publishes the site to S3 and refreshes CloudFront.
+# AWS access uses GitHub's OIDC token for a role that can only write this site's
+# bucket and invalidate its distribution. No AWS keys are stored in GitHub.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Upload site
+        run: |
+          aws s3 sync . "s3://${{ vars.SITE_BUCKET }}" --delete \
+            --exclude ".git/*" --exclude ".github/*" --exclude "README.md" --exclude ".DS_Store"
+
+      - name: Refresh CloudFront
+        run: |
+          aws cloudfront create-invalidation --distribution-id "${{ vars.CF_DISTRIBUTION_ID }}" --paths "/*" --query Invalidation.Id --output text
+
+      - name: Check the live site
+        run: |
+          for p in / /privacy.html; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "https://jermainewatkins.com$p")
+            echo "$p -> $code"; [ "$code" = "200" ]
+          done
